@@ -265,6 +265,11 @@ class Manager:
             raise RuntimeError('El destino ya existe pero no es un audio válido; revísalo manualmente.')
         os.link(audio, target)
         audio.unlink()  # Only remove the staging link; the complete audio remains at target.
+        try:
+            source.unlink()
+            attempt.rmdir()
+        except OSError:
+            pass  # Leave unexpected files or inaccessible staging data untouched.
         if self.files_by_id is not None:
             self.files_by_id.setdefault(sid, []).append(target)
         return target.resolve()

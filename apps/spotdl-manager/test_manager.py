@@ -173,6 +173,41 @@ class ManagerTests(unittest.TestCase):
                 manager.download(self.song, self.music)
             self.assertEqual(target.read_bytes(), before)
 
+    def test_success_removes_only_completed_attempt_metadata(self):
+        def fake_run(args, cancel, cwd=None):
+            (cwd / 'audio.mp3').write_bytes(b'audio')
+            return ''
+
+        with patch.object(m, 'run', side_effect=fake_run), \
+             patch.object(m, 'valid_audio', return_value=True):
+            target = m.Manager().download(self.song, self.music)
+        self.assertEqual(target.read_bytes(), b'audio')
+        self.assertEqual(list((self.music / '.spotdl-staging' / self.song['song_id']).iterdir()), [])
+
+    def test_failed_attempt_preserves_partial_audio(self):
+        def fake_run(args, cancel, cwd=None):
+            (cwd / 'audio.mp3').write_bytes(b'partial')
+            raise RuntimeError('download failed')
+
+        with patch.object(m, 'run', side_effect=fake_run), self.assertRaisesRegex(RuntimeError, 'download failed'):
+            m.Manager().download(self.song, self.music)
+        attempts = list((self.music / '.spotdl-staging' / self.song['song_id']).iterdir())
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual((attempts[0] / 'audio.mp3').read_bytes(), b'partial')
+
+    def test_success_preserves_unexpected_staging_files(self):
+        def fake_run(args, cancel, cwd=None):
+            (cwd / 'audio.mp3').write_bytes(b'audio')
+            (cwd / 'extra').write_bytes(b'keep')
+            return ''
+
+        with patch.object(m, 'run', side_effect=fake_run), \
+             patch.object(m, 'valid_audio', return_value=True):
+            target = m.Manager().download(self.song, self.music)
+        self.assertEqual(target.read_bytes(), b'audio')
+        attempts = list((self.music / '.spotdl-staging' / self.song['song_id']).iterdir())
+        self.assertEqual((attempts[0] / 'extra').read_bytes(), b'keep')
+
     def test_metadata_uses_playlist_response_without_track_refetch(self):
         manager = m.Manager()
 
