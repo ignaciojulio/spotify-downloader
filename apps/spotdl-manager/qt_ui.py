@@ -113,6 +113,7 @@ class Window(QMainWindow):
         self.manager = None
         self.metadata_only = False
         self.events = queue.Queue()
+        self.load_generations = {'library': 0, 'history': 0}
         self.playlist_rows = {}
         self.track_rows = {}
         self.setWindowTitle('SpotDL Manager')
@@ -158,9 +159,9 @@ class Window(QMainWindow):
         self.pages = QStackedWidget()
         shell.addWidget(self.pages, 1)
         self.downloads = self.build_downloads(settings)
-        self.library = self.build_data_page('Biblioteca', 'Archivos registrados por ID de Spotify.',
+        self.library = self.build_data_page('library', 'Biblioteca', 'Archivos registrados por ID de Spotify.',
                                             ['Archivo', 'Estado', 'ID'])
-        self.history = self.build_data_page('Historial', 'Últimas operaciones registradas localmente.',
+        self.history = self.build_data_page('history', 'Historial', 'Últimas operaciones registradas localmente.',
                                             ['Fecha', 'Evento'])
         self.preferences = self.build_preferences(settings)
         for page in (self.downloads, self.library, self.history, self.preferences):
@@ -271,6 +272,7 @@ class Window(QMainWindow):
         self.track_tree = self.tree(['Artista', 'Canción', 'Estado', 'Formato'])
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
+        self.log.document().setMaximumBlockCount(1000)
         self.tabs.addTab(self.playlist_tree, 'Playlists')
         self.tabs.addTab(self.track_tree, 'Canciones')
         self.tabs.addTab(self.log, 'Actividad')
@@ -291,7 +293,7 @@ class Window(QMainWindow):
         scroll.setWidget(page)
         return scroll
 
-    def build_data_page(self, title, subtitle, columns):
+    def build_data_page(self, name, title, subtitle, columns):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(28, 24, 28, 20)
@@ -301,7 +303,7 @@ class Window(QMainWindow):
         table = self.tree(columns)
         layout.addWidget(table, 1)
         refresh = QPushButton('Actualizar')
-        refresh.clicked.connect(lambda: self.load_data(title.lower()))
+        refresh.clicked.connect(lambda: self.load_data(name))
         layout.addWidget(refresh, 0, Qt.AlignmentFlag.AlignLeft)
         if title == 'Biblioteca':
             self.library_tree = table
@@ -361,14 +363,17 @@ class Window(QMainWindow):
             self.load_data(name)
 
     def load_data(self, name):
+        self.load_generations[name] += 1
+        generation = self.load_generations[name]
+
         def read():
             try:
                 rows = read_rows(name)
-                self.events.put((name + '_reset', None))
+                self.events.put((name + '_reset', (generation, None)))
                 for start in range(0, len(rows), 100):
-                    self.events.put((name + '_batch', rows[start:start + 100]))
+                    self.events.put((name + '_batch', (generation, rows[start:start + 100])))
             except (OSError, ValueError, TypeError) as exc:
-                self.events.put((name + '_error', str(exc)))
+                self.events.put((name + '_error', (generation, str(exc))))
         threading.Thread(target=read, daemon=True).start()
 
     def add_links(self):
@@ -448,6 +453,11 @@ class Window(QMainWindow):
                 kind, value = self.events.get_nowait()
             except queue.Empty:
                 break
+            if kind.startswith(('library_', 'history_')):
+                name = kind.split('_', 1)[0]
+                generation, value = value
+                if generation != self.load_generations[name]:
+                    continue
             if kind == 'log':
                 self.log.appendPlainText(value)
             elif kind == 'playlist':

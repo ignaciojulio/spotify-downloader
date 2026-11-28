@@ -57,6 +57,39 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.window.track_tree.topLevelItemCount(), 1)
         self.assertEqual(self.window.track_rows[sid].text(2), 'Completada')
 
+    def test_activity_log_keeps_only_recent_entries(self):
+        self.window.log.setPlainText('\n'.join(f'evento {n}' for n in range(1100)))
+        self.assertLessEqual(self.window.log.document().blockCount(), 1000)
+        self.assertEqual(self.window.log.toPlainText().splitlines()[-1], 'evento 1099')
+
+    def test_refresh_uses_data_kind_and_ignores_stale_results(self):
+        workers = []
+
+        class DeferredThread:
+            def __init__(self, target, daemon):
+                self.target = target
+                workers.append(self)
+
+            def start(self):
+                pass
+
+        refresh = next(button for button in self.window.library.findChildren(QPushButton)
+                       if button.text() == 'Actualizar')
+        rows = [[('fresh.csv', 'completo', 'fresh')],
+                [('stale.csv', 'completo', 'stale')]]
+        with patch.object(qt_ui.threading, 'Thread', DeferredThread), \
+             patch.object(qt_ui, 'read_rows', side_effect=rows) as read_rows:
+            refresh.click()
+            refresh.click()
+            workers[1].target()
+            workers[0].target()
+            self.window.poll()
+
+        read_rows.assert_has_calls([unittest.mock.call('library'),
+                                    unittest.mock.call('library')])
+        self.assertEqual(self.window.library_tree.topLevelItemCount(), 1)
+        self.assertEqual(self.window.library_tree.topLevelItem(0).text(0), 'fresh.csv')
+
     def test_local_library_and_history(self):
         self.assertEqual(qt_ui.read_rows('history'), [])
         (self.config / 'library.json').write_text(json.dumps({'A' * 22: {'path': '/tmp/song.mp3', 'status': 'completo'}}))

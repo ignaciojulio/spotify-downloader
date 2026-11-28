@@ -268,6 +268,8 @@ class Downloader:
         - list of tuples with the song and the path to the downloaded file if successful.
         """
 
+        self.errors.clear()
+
         if self.settings["fetch_albums"]:
             albums = set(song.album_id for song in songs if song.album_id is not None)
             logger.info(
