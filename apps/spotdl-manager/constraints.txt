@@ -1,0 +1,2 @@
+# shortcut: 1.12.3 breaks localized YouTube Music searches; remove after an upstream fix is verified.
+ytmusicapi==1.12.1

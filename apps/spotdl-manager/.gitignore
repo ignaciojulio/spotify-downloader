@@ -1,0 +1,8 @@
+config/
+logs/
+.venv/
+build/
+dist/
+*.app/
+backup-*/
+.DS_Store

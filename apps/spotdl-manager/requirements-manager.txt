@@ -1,0 +1,4 @@
+-c constraints.txt
+PySide6-Essentials==6.12.0
+# Build tool; the installed app does not import it.
+PyInstaller==6.22.3
