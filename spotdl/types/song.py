@@ -195,11 +195,54 @@ class Song:
         raw_search_results = Song.search(search_term)
 
         songs = []
-        for idx, _ in enumerate(raw_search_results.get("tracks", []).get("items", [])):
+        for track in raw_search_results.get("tracks", {}).get("items", []):
+            album = track["album"]
+            images = album.get("images") or []
+            album_tracks = album.get("tracks", {}).get("items") or []
+            release_date = album.get("release_date")
+            artists = [artist["name"] for artist in track["artists"]]
             songs.append(
-                Song.from_url(
-                    "http://open.spotify.com/track/"
-                    + raw_search_results["tracks"]["items"][idx]["id"]
+                cls.from_missing_data(
+                    name=track["name"],
+                    artists=artists,
+                    artist=artists[0],
+                    artist_id=track["artists"][0]["id"],
+                    genres=(
+                        album["genres"] + track["artists"][0]["genres"]
+                        if "genres" in album and "genres" in track["artists"][0]
+                        else None
+                    ),
+                    album_id=album["id"],
+                    album_name=album["name"],
+                    album_artist=album["artists"][0]["name"],
+                    album_type=album.get("album_type"),
+                    copyright_text=(
+                        album["copyrights"][0]["text"]
+                        if album.get("copyrights")
+                        else None
+                    ),
+                    disc_number=track["disc_number"],
+                    disc_count=(
+                        int(album_tracks[-1]["disc_number"]) if album_tracks else None
+                    ),
+                    duration=int(track["duration_ms"] / 1000),
+                    year=int(release_date[:4]) if release_date else None,
+                    date=release_date,
+                    track_number=track["track_number"],
+                    tracks_count=album.get("total_tracks"),
+                    isrc=track.get("external_ids", {}).get("isrc"),
+                    song_id=track["id"],
+                    explicit=track["explicit"],
+                    publisher=album.get("label"),
+                    url=track["external_urls"]["spotify"],
+                    popularity=track.get("popularity"),
+                    cover_url=(
+                        max(images, key=lambda image: image["width"] * image["height"])[
+                            "url"
+                        ]
+                        if images
+                        else None
+                    ),
                 )
             )
 
@@ -243,7 +286,8 @@ class Song:
         """
         Create a Song object from a dictionary with missing data.
         For example, data dict doesn't contain all the required
-        attributes for the Song class.
+        attributes for the Song class. None means unknown; an empty
+        list or string means the value is known to be empty.
 
         ### Arguments
         - data: The dictionary.

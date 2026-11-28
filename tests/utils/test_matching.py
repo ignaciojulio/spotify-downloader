@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from spotdl.types.result import Result
 from spotdl.types.song import Song
 from spotdl.utils.matching import (
@@ -225,6 +227,46 @@ def test_order_results_single_result_artist():
         verified=False,
     )
     assert result in order_results([result], song)
+
+
+def test_order_results_japanese_title_with_music_video_intro():
+    song = Song.from_missing_data(
+        name="祈り、終われば",
+        artists=["Mika Nakashima"],
+        artist="Mika Nakashima",
+        album_name="祈り、終われば",
+        duration=237,
+    )
+    correct = Result(
+        source="YouTubeMusic",
+        url="https://www.youtube.com/watch?v=nxRzMbPv42w",
+        verified=False,
+        name="中島美嘉「祈り、終われば」Music Video",
+        duration=256,
+        author="Mika Nakashima",
+        result_id="nxRzMbPv42w",
+        artists=("Mika Nakashima",),
+    )
+    wrong = Result(
+        source="YouTubeMusic",
+        url="https://www.youtube.com/watch?v=hJBHMUGI7Nc",
+        verified=False,
+        name="中島美嘉『STARS』Music Video",
+        duration=245,
+        author="Mika Nakashima",
+        result_id="hJBHMUGI7Nc",
+        artists=("Mika Nakashima",),
+    )
+
+    too_long = replace(
+        correct, duration=300, result_id="long-intro", url="https://example.com/long"
+    )
+
+    matches = order_results([wrong, correct, too_long], song)
+
+    assert correct in matches
+    assert max(matches, key=matches.get) == correct
+    assert too_long not in matches
 
 
 def test_calc_album_match_without_song_album(mocker):

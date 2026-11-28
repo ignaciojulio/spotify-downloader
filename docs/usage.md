@@ -228,6 +228,9 @@ To start the web UI, run
 spotdl web
 ```
 
+The built-in web launcher keeps client sessions in memory in one server process.
+Running multiple workers does not share sessions or download progress between them.
+
 ### Download Location
 
 By default, the web UI downloads files to a special directory, to overwrite this behavior

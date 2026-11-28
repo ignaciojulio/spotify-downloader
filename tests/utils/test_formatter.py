@@ -6,6 +6,7 @@ from spotdl.utils.formatter import (
     create_song_title,
     parse_duration,
     sanitize_string,
+    slugify,
 )
 
 
@@ -28,6 +29,12 @@ def test_sanitize_string():
     assert sanitize_string("test") == "test"
     assert sanitize_string("test/?\\*|<>") == "test"
     assert sanitize_string('test" and :') == "test' and -"
+
+
+def test_slugify_japanese_kanji_before_latin_transliteration():
+    assert "inori" in slugify("祈り、終われば")
+    assert "nakajima" in slugify("中島美嘉")
+    assert slugify("Mika Nakashima - STARS") == "mika-nakashima-stars"
 
 
 def test_create_file_name():

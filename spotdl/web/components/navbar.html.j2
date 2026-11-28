@@ -11,7 +11,7 @@
       class="flex flex-row items-center space-x-4 w-full"
       data-on-load="@get('/client/component/search-input-rotating-placeholder')">
       {% include "search-input-rotating-placeholder.html.j2" %}
-      <button id="search-button" class="btn btn-circle btn-primary" data-on-click="goto('/search?q=' + $search_term )">
+      <button id="search-button" class="btn btn-circle btn-primary" data-on-click="goto('/search?q=' + encodeURIComponent($search_term))">
         <iconify-icon icon="clarity:search-line" style="font-size: 24px"></iconify-icon>
         {# <iconify-icon icon="clarity:download-line" style="font-size: 24px"></iconify-icon> #}
       </button>

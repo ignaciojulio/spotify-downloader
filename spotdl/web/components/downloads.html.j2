@@ -2,7 +2,8 @@
 
 {% block content %}
 
-<div class="min-h-screen">
+<div class="min-h-screen"{% if song_url %}
+    data-signals='{"song_url": {{ song_url|tojson }}}'{% endif %}>
     <div id="download-list" data-on-load="@get('/client/downloads')"></div>
 </div>
 

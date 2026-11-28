@@ -3,7 +3,7 @@ Module for handling API requests.
 """
 
 import argparse
-import os
+import asyncio
 import re
 import shutil
 from pathlib import Path
@@ -30,6 +30,7 @@ from spotdl.utils.web import (
     app_state,
     get_client,
     get_current_state,
+    get_download_output,
 )
 
 __all__ = [
@@ -113,8 +114,7 @@ def songs_from_url(url: str) -> List[Song]:
     """
 
     if "playlist" in url:
-        playlist = Playlist.from_url(url)
-        return list(map(Song.from_url, playlist.urls))
+        return Playlist.from_url(url, fetch_songs=False).songs
     if "album" in url:
         album = Album.from_url(url)
         return list(map(Song.from_url, album.urls))
@@ -186,20 +186,14 @@ async def download_url(
     - returns the file path if the song was downloaded.
     """
 
-    # Use the server's output setting, clients can't choose where files go
-    if state.web_settings.get("web_use_output_dir", False):
-        client.downloader.settings["output"] = state.downloader_settings["output"]
-    else:
-        client.downloader.settings["output"] = str(
-            (get_spotdl_path() / f"web/sessions/{client.client_id}").absolute()
-        )
-
+    downloader = client.begin_download()
     try:
+        downloader.settings["output"], _ = get_download_output(client, state)
         # Fetch song metadata
-        song = Song.from_url(url)
+        song = await asyncio.to_thread(Song.from_url, url)
 
         # Download Song
-        _, path = await client.downloader.pool_download(song)
+        _, path = await downloader.pool_download(song)
 
         if path is None:
             state.logger.error(f"Failure downloading {song.name}")
@@ -216,6 +210,8 @@ async def download_url(
         raise HTTPException(
             status_code=500, detail=f"Error downloading: {exception}"
         ) from exception
+    finally:
+        client.finish_download()
 
 
 @router.get("/api/download/file")
@@ -235,15 +231,7 @@ async def download_file(
     - returns the file response, filename specified to return as attachment.
     """
 
-    if state.web_settings.get("web_use_output_dir", False):
-        # Use the static part of the server's output template, if it ends
-        # partway through a file name, use the directory that file would be in
-        output_prefix = state.downloader_settings["output"].split("{", 1)[0]
-        expected_dir = Path(output_prefix)
-        if not output_prefix.endswith(("/", os.sep)):
-            expected_dir = expected_dir.parent
-    else:
-        expected_dir = get_spotdl_path() / f"web/sessions/{client.client_id}"
+    _, expected_dir = get_download_output(client, state)
 
     # Resolve both paths so ".." segments and symlinks can't escape the directory
     file_path = Path(file).resolve()

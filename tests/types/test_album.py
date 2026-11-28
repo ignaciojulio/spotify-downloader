@@ -1,5 +1,6 @@
 import pytest
 
+import spotdl.types.album as album_module
 from spotdl.types.album import Album
 
 
@@ -21,6 +22,40 @@ def test_album_wrong_init():
             name="test",
             url="test",
         )  # type: ignore
+
+
+@pytest.mark.xfail(strict=True, reason="#2767: album metadata may omit label")
+def test_album_metadata_without_label(monkeypatch, mocker):
+    album = {
+        "id": "album-id",
+        "name": "Album",
+        "artists": [{"name": "Artist"}],
+        "release_date": "2024-01-01",
+        "album_type": "album",
+        "tracks": {"items": [{"disc_number": 1}]},
+        "total_tracks": 1,
+        "images": [],
+        "copyrights": [],
+    }
+    track = {
+        "id": "track-id",
+        "name": "Track",
+        "artists": [{"name": "Artist"}],
+        "disc_number": 1,
+        "duration_ms": 180000,
+        "track_number": 1,
+        "explicit": False,
+        "external_urls": {"spotify": "https://open.spotify.com/track/track-id"},
+    }
+    spotify = mocker.Mock()
+    spotify.album.return_value = album
+    spotify.album_tracks.return_value = {"items": [track], "next": None}
+    monkeypatch.setattr(album_module, "SpotifyClient", lambda: spotify)
+
+    _, songs = Album.get_metadata("https://open.spotify.com/album/album-id")
+
+    assert len(songs) == 1
+    assert songs[0].publisher == ""
 
 
 @pytest.mark.vcr()

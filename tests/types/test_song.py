@@ -1,5 +1,6 @@
 import pytest
 
+import spotdl.types.song as song_module
 from spotdl.types.album import Album
 from spotdl.types.song import Song
 
@@ -75,6 +76,82 @@ def test_song_wrong_init():
             year=1,
             date="test",
         )  # type: ignore
+
+
+def test_search_results_do_not_refetch_each_track(monkeypatch, mocker):
+    track = {
+        "id": "track-id",
+        "name": "Track",
+        "artists": [{"id": "artist-id", "name": "Artist", "genres": ["pop"]}],
+        "album": {
+            "id": "album-id",
+            "name": "Album",
+            "artists": [{"name": "Artist"}],
+            "album_type": "album",
+            "release_date": "2024-01-01",
+            "tracks": {"items": [{"disc_number": 1}]},
+            "total_tracks": 1,
+            "images": [],
+            "copyrights": [{"text": "Copyright", "type": "C"}],
+            "genres": ["jazz"],
+            "label": "Publisher",
+        },
+        "disc_number": 1,
+        "duration_ms": 180000,
+        "track_number": 1,
+        "explicit": False,
+        "external_ids": {"isrc": "TEST123"},
+        "external_urls": {"spotify": "https://open.spotify.com/track/track-id"},
+        "popularity": 42,
+    }
+    second_track = {
+        **track,
+        "id": "second-track",
+        "name": "Second Track",
+        "external_urls": {"spotify": "https://open.spotify.com/track/second-track"},
+        "album": {**track["album"], "release_date": None},
+    }
+    third_track = {
+        **track,
+        "id": "third-track",
+        "name": "Third Track",
+        "artists": [{"id": "artist-id", "name": "Artist"}],
+        "external_urls": {"spotify": "https://open.spotify.com/track/third-track"},
+        "album": {
+            key: value
+            for key, value in track["album"].items()
+            if key not in {"genres", "tracks"}
+        },
+    }
+    spotify = mocker.Mock()
+    spotify.search.return_value = {
+        "tracks": {"items": [track, second_track, third_track]}
+    }
+    spotify.track.side_effect = AssertionError("Search result was fetched again")
+    spotify.artist.side_effect = AssertionError("Artist was fetched again")
+    spotify.album.side_effect = AssertionError("Album was fetched again")
+    monkeypatch.setattr(song_module, "SpotifyClient", lambda: spotify)
+
+    songs = Song.list_from_search_term("Track")
+
+    assert [song.name for song in songs] == ["Track", "Second Track", "Third Track"]
+    assert songs[0].artist == "Artist"
+    assert songs[0].duration == 180
+    assert songs[0].date == "2024-01-01"
+    assert songs[0].isrc == "TEST123"
+    assert songs[0].popularity == 42
+    assert songs[0].genres == ["jazz", "pop"]
+    assert songs[0].disc_count == 1
+    assert songs[0].copyright_text == "Copyright"
+    assert songs[0].publisher == "Publisher"
+    assert songs[1].year is None
+    assert songs[1].cover_url is None
+    assert songs[2].genres is None
+    assert songs[2].disc_count is None
+    spotify.search.assert_called_once_with("Track")
+    spotify.track.assert_not_called()
+    spotify.artist.assert_not_called()
+    spotify.album.assert_not_called()
 
 
 @pytest.mark.vcr()
@@ -171,8 +248,7 @@ def test_song_from_data_dump():
     """
 
     # Loads from str
-    song = Song.from_data_dump(
-        """
+    song = Song.from_data_dump("""
         {
             "name": "Ropes",
             "artists": ["Dirty Palm", "Chandler Jewels"],
@@ -199,8 +275,7 @@ def test_song_from_data_dump():
             "url": "https://open.spotify.com/track/1t2qKa8K72IBC8yQlhD9bU",
             "popularity": 0
         }
-        """
-    )
+        """)
 
     assert song.name == "Ropes"
     assert song.artists == ["Dirty Palm", "Chandler Jewels"]

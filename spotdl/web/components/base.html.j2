@@ -45,6 +45,8 @@
     <div class="bg-base-300 absolute w-full t-0">
         {% include "navbar.html.j2" %}
 
+        <div id="download-status" role="status" aria-live="polite"></div>
+
         <!-- Content -->
         {% block content %}
         {% endblock content %}

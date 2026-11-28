@@ -917,8 +917,16 @@ def order_results(
                 f"Average match /w album match: {average_match}",
             )
 
-        # Skip results with time match lower than 25%
-        if time_match < 25:
+        # Music videos may include a short intro when title and artist match.
+        song_title = slugify(song.name)
+        result_title = slugify(result.name)
+        has_intro = (
+            song_title
+            and f"-{song_title}-" in f"-{result_title}-"
+            and artists_match >= 90
+            and 0 < result.duration - song.duration <= 20
+        )
+        if time_match < 25 and not has_intro:
             debug(
                 song.song_id,
                 result.result_id,

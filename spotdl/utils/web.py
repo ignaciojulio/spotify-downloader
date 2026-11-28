@@ -7,9 +7,11 @@ import argparse
 import asyncio
 import logging
 import mimetypes
+import os
 import re
 import threading
 from argparse import Namespace
+from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
 from fastapi import FastAPI, HTTPException, Query, Response
@@ -21,7 +23,11 @@ from spotdl.download.downloader import Downloader
 from spotdl.download.progress_handler import ProgressHandler, SongTracker
 from spotdl.types.options import DownloaderOptions, WebOptions
 from spotdl.utils.arguments import create_parser
-from spotdl.utils.config import DOWNLOADER_OPTIONS, create_settings_type
+from spotdl.utils.config import (
+    DOWNLOADER_OPTIONS,
+    create_settings_type,
+    get_spotdl_path,
+)
 
 __all__ = [
     "ALLOWED_ORIGINS",
@@ -35,6 +41,7 @@ __all__ = [
     "fix_mime_types",
     "validate_setting",
     "get_settings_changes",
+    "get_download_output",
 ]
 
 logger = logging.getLogger(__name__)
@@ -243,11 +250,15 @@ class Client:
         # self.websocket = websocket
         self.client_id = client_id
         # self.update_callback = update_callback
+        self._download_lock = threading.Lock()
         self.downloader = self.create_downloader()
+        self.active_downloads = 0
 
         self.disconnect_timer = None
 
-    def create_downloader(self) -> Downloader:
+    def create_downloader(
+        self, settings: Optional[DownloaderOptions] = None
+    ) -> Downloader:
         """
         Create a downloader using the client's settings.
 
@@ -255,7 +266,9 @@ class Client:
         - returns the downloader.
         """
 
-        downloader = Downloader(settings=self.downloader_settings, loop=app_state.loop)
+        downloader = Downloader(
+            settings=settings or self.downloader_settings, loop=app_state.loop
+        )
 
         downloader.progress_handler = ProgressHandler(
             simple_tui=True,
@@ -282,6 +295,11 @@ class Client:
         """
 
         changes = get_settings_changes(self.downloader_settings, settings)
+        if not changes:
+            return self.downloader_settings
+        with self._download_lock:
+            if self.active_downloads:
+                raise ValueError("Cannot change settings during an active download")
 
         new_settings = DownloaderOptions(
             **{**self.downloader_settings, **changes}  # type: ignore
@@ -289,10 +307,25 @@ class Client:
 
         logger.info("Applying settings for client %s: %s", self.client_id, changes)
 
-        self.downloader_settings = new_settings
-        self.downloader = self.create_downloader()
+        new_downloader = self.create_downloader(new_settings)
+        with self._download_lock:
+            if self.active_downloads:
+                raise ValueError("Cannot change settings during an active download")
+            self.downloader_settings = new_settings
+            self.downloader = new_downloader
 
         return new_settings
+
+    def begin_download(self) -> Downloader:
+        """Keep a download bound to its downloader until it finishes."""
+        with self._download_lock:
+            self.active_downloads += 1
+            return self.downloader
+
+    def finish_download(self) -> None:
+        """Release a finished download's settings and progress owner."""
+        with self._download_lock:
+            self.active_downloads -= 1
 
     async def connect(self):
         """
@@ -405,6 +438,20 @@ class ApplicationState:
     downloader_settings: DownloaderOptions
     clients: Dict[str, Client] = {}
     logger: logging.Logger
+
+
+def get_download_output(client: Client, state: ApplicationState) -> tuple[str, Path]:
+    """Return the server-selected output template and its allowed directory."""
+    if not state.web_settings.get("web_use_output_dir", False):
+        directory = get_spotdl_path() / "web" / "sessions" / client.client_id
+        return str(directory.absolute()), directory
+
+    output = state.downloader_settings["output"]
+    prefix = output.split("{", 1)[0]
+    directory = Path(prefix)
+    if not prefix.endswith(("/", os.sep)):
+        directory = directory.parent
+    return output, directory
 
 
 app_state: ApplicationState = ApplicationState()

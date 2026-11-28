@@ -4,8 +4,10 @@ Module which contains the web client routes and functions.
 
 import asyncio
 import uuid
+from html import escape
 from pathlib import Path
 from typing import Any, Optional, cast
+from urllib.parse import quote
 
 # from datastar_py.sse import DatastarEvent
 from datastar_py.fastapi import ReadSignals
@@ -17,11 +19,15 @@ from fastapi.templating import Jinja2Templates
 
 from spotdl._version import __version__
 from spotdl.download.downloader import AUDIO_PROVIDERS, LYRICS_PROVIDERS
-from spotdl.types.song import Song
-from spotdl.utils.config import get_spotdl_path
 from spotdl.utils.ffmpeg import FFMPEG_FORMATS
 from spotdl.utils.search import get_search_results
-from spotdl.utils.web import Client, app_state, validate_search_term
+from spotdl.utils.web import (
+    Client,
+    app_state,
+    get_download_output,
+    validate_search_term,
+)
+from spotdl.web.api import songs_from_url
 from spotdl.web.utils import Signals, datastar_response, handle_signals
 
 __all__ = ["router"]
@@ -59,7 +65,7 @@ async def search(q: Optional[str], request: Request):
 
 
 @router.get("/downloads")
-async def downloads(request: Request):
+async def downloads(request: Request, url: Optional[str] = None):
     """
     Handle the downloads page request.
     """
@@ -68,6 +74,7 @@ async def downloads(request: Request):
         name="downloads.html.j2",
         context={
             "__version__": __version__,
+            "song_url": url,
         },
     )
 
@@ -110,6 +117,9 @@ async def handle_get_client_load(datastar_signals: ReadSignals):
         }
     )
     try:
+        if signals.song_url:
+            async for update in gen_download(signals):
+                yield update
         while True:
             yield SSE.patch_elements(f"""<div id="overall-completed-tasks">
                 {len(client.downloader.progress_handler.progress_tracker.songs)}
@@ -136,12 +146,22 @@ async def handle_get_client_search(datastar_signals: ReadSignals):
         app_state.logger.info(
             f"[{signals.client_id}] Valid URL detected, redirecting to downloads..."
         )
-        yield SSE.redirect("/downloads")
-        signals.song_url = signals.search_term
-        async for update in gen_download(signals):
-            yield update
+        yield SSE.redirect(f"/downloads?url={quote(signals.search_term, safe='')}")
+        return
 
-    songs = get_search_results(signals.search_term)
+    try:
+        songs = (
+            await asyncio.to_thread(get_search_results, signals.search_term)
+            if signals.search_term.strip()
+            else []
+        )
+    except Exception as exception:
+        app_state.logger.warning("Search failed: %s", type(exception).__name__)
+        yield SSE.patch_elements(
+            '<div id="search-list" role="alert" class="alert alert-error">'
+            "Search failed. Try again.</div>"
+        )
+        return
     yield SSE.patch_elements(
         templates.get_template("search-list.html.j2").render(
             songs=songs,
@@ -215,7 +235,7 @@ async def handle_post_client_settings(datastar_signals: ReadSignals):
     if client is not None and signals.downloader_settings is not None:
         app_state.logger.info(f"[{signals.client_id}] Updating settings...")
         try:
-            client.update_settings(signals.downloader_settings)
+            await asyncio.to_thread(client.update_settings, signals.downloader_settings)
         except ValueError as exception:
             error = str(exception)
             app_state.logger.warning(
@@ -323,39 +343,56 @@ async def gen_download(signals: Signals):
     app_state.logger.info(
         f"[{signals.client_id}] Download requested: {signals.song_url}"
     )
+    yield SSE.patch_elements(
+        '<div id="download-status" role="status" class="alert alert-info">'
+        "Reading playlist or song metadata...</div>"
+    )
+    button_id = escape(signals.song_url, quote=True)
     yield SSE.patch_elements(f"""
-            <button id="download-{signals.song_url}" class="btn btn-primary btn-square loading">
+            <button id="download-{button_id}" class="btn btn-primary btn-square loading"
+                aria-label="Downloading">
                 </button>
         """)
 
-    # Use the server's output setting, clients can't choose where files go
-    if app_state.web_settings.get("web_use_output_dir", False):
-        client.downloader.settings["output"] = app_state.downloader_settings["output"]
-    else:
-        client.downloader.settings["output"] = str(
-            (get_spotdl_path() / f"web/sessions/{client.client_id}").absolute()
-        )
-
+    downloader = client.begin_download()
     try:
-        # Fetch song metadata
-        song = Song.from_url(signals.song_url)
-        app_state.logger.info(f"Downloading song: {song}")
+        downloader.settings["output"], _ = get_download_output(client, app_state)
+        songs = await asyncio.to_thread(songs_from_url, signals.song_url)
+        completed = 0
+        for song in songs:
+            try:
+                _, path = await downloader.pool_download(song)
+                if path is None:
+                    app_state.logger.error("Failure downloading %s", song.name)
+                else:
+                    completed += 1
+            except Exception as exception:
+                app_state.logger.error("Error downloading %s: %s", song.name, exception)
 
-        # Download Song
-        _, path = await client.downloader.pool_download(song)
-        yield SSE.patch_elements(f"""
-            <button id="download-{signals.song_url}" class="btn btn-primary btn-square">
+        if completed != len(songs) or not songs:
+            yield SSE.patch_elements(
+                '<div id="download-status" role="alert" class="alert alert-error">'
+                "Some downloads failed. Try again.</div>"
+            )
+        else:
+            yield SSE.patch_elements(f"""
+                <button id="download-{button_id}" class="btn btn-primary btn-square"
+                    aria-label="Downloaded">
                     <iconify-icon icon="clarity:check-line" style="font-size: 24px"></iconify-icon>
                 </button>
-        """)
-
-        if path is None:
-            app_state.logger.error(f"Failure downloading {song.name}")
-
-        # return str(path.absolute())
-
+            """)
+            yield SSE.patch_elements(
+                '<div id="download-status" role="status" class="alert alert-success">'
+                f"Downloaded {completed} song(s).</div>"
+            )
     except Exception as exception:
         app_state.logger.error(f"Error downloading! {exception}")
+        yield SSE.patch_elements(
+            '<div id="download-status" role="alert" class="alert alert-error">'
+            "Download failed. Try again.</div>"
+        )
+    finally:
+        client.finish_download()
 
 
 # COMPONENTS
